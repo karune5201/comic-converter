@@ -21,6 +21,7 @@ import android.widget.Button;
 import android.widget.EditText;
 import android.widget.FrameLayout;
 import android.widget.LinearLayout;
+import android.widget.ScrollView;
 import android.widget.TextView;
 
 /**
@@ -254,9 +255,10 @@ public final class Md3 {
         b.setTextColor(textColor);
         if (bold) b.setTypeface(Typeface.DEFAULT_BOLD);
         b.setLetterSpacing(0.008f);
-        b.setPadding(dp(24), dp(10), dp(24), dp(10));
-        b.setMinHeight(dp(40));
-        b.setMinimumHeight(dp(40));
+        // 触控区至少 48dp，手指按得准
+        b.setPadding(dp(24), dp(12), dp(24), dp(12));
+        b.setMinHeight(dp(48));
+        b.setMinimumHeight(dp(48));
         b.setElevation(0);
         b.setStateListAnimator(null);
         b.setGravity(Gravity.CENTER);
@@ -306,13 +308,17 @@ public final class Md3 {
     public TextView filterChip(String label) {
         TextView t = new TextView(ctx);
         t.setText(label);
-        t.setTextSize(14);
+        // 手机上 5 个 chip 一行，字号和左右留白都收紧一点，
+        // 否则 360dp 宽的屏上「MOBI」会被挤到换行/截断
+        t.setTextSize(13);
         t.setGravity(Gravity.CENTER);
         t.setLetterSpacing(0.008f);
-        t.setPadding(dp(6), dp(8), dp(6), dp(8));
+        t.setSingleLine(true);
+        t.setIncludeFontPadding(false);
+        t.setPadding(dp(2), dp(6), dp(2), dp(6));
         LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
-                0, dp(36), 1f);
-        lp.setMargins(dp(3), 0, dp(3), 0);
+                0, dp(40), 1f);
+        lp.setMargins(dp(2), 0, dp(2), 0);
         t.setLayoutParams(lp);
         chipStyle(t, false);
         return t;
@@ -341,6 +347,16 @@ public final class Md3 {
      * 各自留足空间，任何父容器下都不会被裁。
      */
     public FrameLayout textField(String label, EditText input) {
+        return textField(label, input, false);
+    }
+
+    /**
+     * outlined text field。
+     *
+     * password=true 时在右侧放一个「显示/隐藏」切换：密码框经常要核对输入，
+     * 看不到自己打了什么很容易打错。
+     */
+    public FrameLayout textField(String label, EditText input, boolean password) {
         FrameLayout box = new FrameLayout(ctx);
         box.setBackground(stroked(surfaceContainerLowest, outline, 1, shapeExtraSmall()));
         LinearLayout.LayoutParams blp = new LinearLayout.LayoutParams(
@@ -352,18 +368,51 @@ public final class Md3 {
         input.setTextColor(onSurface);
         input.setHintTextColor(onSurfaceVariant);
         input.setSingleLine(true);
-        input.setPadding(dp(16), dp(25), dp(16), dp(5));
+        int rightPad = password ? dp(62) : dp(16);
+        input.setPadding(dp(16), dp(25), rightPad, dp(5));
         box.addView(input, new FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
 
         TextView lab = text(label, 11, onSurfaceVariant, false);
         lab.setLetterSpacing(0.02f);
         lab.setSingleLine(true);
+        // 标签单行 + 末尾省略：窄屏上长标签不会被硬裁掉半个字
+        lab.setEllipsize(TextUtils.TruncateAt.END);
         FrameLayout.LayoutParams llp = new FrameLayout.LayoutParams(
-                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         llp.leftMargin = dp(16);
+        llp.rightMargin = password ? dp(62) : dp(16);
         llp.topMargin = dp(6);
         box.addView(lab, llp);
+
+        input.setOnFocusChangeListener((v, hasFocus) ->
+                lab.setTextColor(hasFocus ? primary : onSurfaceVariant));
+
+        if (password) {
+            final boolean[] shown = {false};
+            TextView toggle = text("显示", 12, primary, true);
+            toggle.setSingleLine(true);
+            toggle.setPadding(dp(10), dp(8), dp(10), dp(8));
+            FrameLayout.LayoutParams tlp = new FrameLayout.LayoutParams(
+                    ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            tlp.gravity = Gravity.END | Gravity.CENTER_VERTICAL;
+            tlp.rightMargin = dp(6);
+            box.addView(toggle, tlp);
+            toggle.setOnClickListener(v -> {
+                shown[0] = !shown[0];
+                int sel = input.getSelectionEnd();
+                if (shown[0]) {
+                    input.setInputType(android.text.InputType.TYPE_CLASS_TEXT
+                            | android.text.InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD);
+                    toggle.setText("隐藏");
+                } else {
+                    input.setInputType(android.text.InputType.TYPE_CLASS_TEXT
+                            | android.text.InputType.TYPE_TEXT_VARIATION_PASSWORD);
+                    toggle.setText("显示");
+                }
+                if (sel >= 0) input.setSelection(Math.min(sel, input.getText().length()));
+            });
+        }
         return box;
     }
 
@@ -403,15 +452,27 @@ public final class Md3 {
         slp.setMargins(dp(12), 0, 0, 0);
         sw.setLayoutParams(slp);
         sw.setOnClickListener(v -> {
+            if (!sw.isEnabled()) return;
             sw.toggle();
             if (cb != null) cb.onToggle(sw.isChecked());
         });
         row.addView(sw);
         row.setOnClickListener(v -> {
+            if (!sw.isEnabled()) return;
             sw.toggle();
             if (cb != null) cb.onToggle(sw.isChecked());
         });
         return row;
+    }
+
+    /** 取回 switchRow 里的开关，用来单独启用/禁用它 */
+    public Switch switchOf(LinearLayout row) {
+        if (row == null) return null;
+        for (int i = 0; i < row.getChildCount(); i++) {
+            View v = row.getChildAt(i);
+            if (v instanceof Switch) return (Switch) v;
+        }
+        return null;
     }
 
     /** MD3 开关本体 */
@@ -545,8 +606,13 @@ public final class Md3 {
     }
 
     /** MD3 snackbar，挂在 FrameLayout 根上，2.6 秒后自动消失 */
+    private TextView snack;
+
     public void snackbar(ViewGroup root, String msg) {
         if (!(root instanceof FrameLayout)) return;
+        final FrameLayout fr = (FrameLayout) root;
+        // 新的顶掉旧的，连点几次不会叠成一摞
+        if (snack != null && snack.getParent() == fr) fr.removeView(snack);
         final TextView t = bodyMedium(msg, inverseOnSurface);
         t.setBackground(filled(inverseSurface, shapeExtraSmall()));
         int px = dp(16);
@@ -555,15 +621,20 @@ public final class Md3 {
         FrameLayout.LayoutParams lp = new FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         lp.gravity = Gravity.BOTTOM | Gravity.CENTER_HORIZONTAL;
-        lp.bottomMargin = dp(88);
+        // 底部操作区（状态 + 进度 + 按钮）大约 120dp 高，提示条要浮在它上面
+        lp.bottomMargin = dp(132);
         lp.leftMargin = dp(16);
         lp.rightMargin = dp(16);
         t.setLayoutParams(lp);
         t.setAlpha(0f);
-        ((FrameLayout) root).addView(t);
+        fr.addView(t);
+        snack = t;
         t.animate().alpha(1f).setDuration(150).start();
         t.postDelayed(() -> t.animate().alpha(0f).setDuration(200)
-                .withEndAction(() -> ((FrameLayout) root).removeView(t)).start(), 2600);
+                .withEndAction(() -> {
+                    if (t.getParent() == fr) fr.removeView(t);
+                    if (snack == t) snack = null;
+                }).start(), 2600);
     }
 
     // ==================== 弹窗 ====================
@@ -638,6 +709,23 @@ public final class Md3 {
             w.setLayout(Math.min(dp(560), maxW), ViewGroup.LayoutParams.WRAP_CONTENT);
         }
         return d;
+    }
+
+    /** 弹窗里可滚动内容的最大高度：不超过屏幕高度的 55%，也不超过 maxDp */
+    public int dialogContentMaxH(int maxDp) {
+        float density = ctx.getResources().getDisplayMetrics().density;
+        int byScreen = Math.round(screenHeightDp() * density * 0.55f);
+        return Math.max(dp(120), Math.min(dp(maxDp), byScreen));
+    }
+
+    /** 把长内容包进限高 ScrollView，小屏上弹窗不会顶出屏幕 */
+    public ScrollView scrollWrap(View content, int maxDp) {
+        ScrollView sv = new ScrollView(ctx);
+        sv.setFillViewport(false);
+        sv.addView(content);
+        sv.setLayoutParams(new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, dialogContentMaxH(maxDp)));
+        return sv;
     }
 
     /** 可复用的列表行（供 ListView 回收） */

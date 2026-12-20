@@ -73,6 +73,7 @@ public class MainActivity extends Activity {
     private Md3.LinearProgress pageBar;
     private Button scanBtn, convertBtn, cancelBtn, pickBtn;
     private LinearLayout listBox, permCard, kindleRow, rtlRow, pdfOutRow, cbzOutRow;
+    private Md3.Switch rtlSw;
     private ScrollView pageScroll;
 
     private final List<TextView> chips = new ArrayList<>();
@@ -220,10 +221,15 @@ public class MainActivity extends Activity {
             getWindow().setStatusBarColor(md3.surface);
             getWindow().setNavigationBarColor(md3.surface);
         }
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M && !md3.dark) {
-            int flags = View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR;
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                flags |= View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR;
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+            // 深色时要显式清零：否则从浅色切到深色后，旧的「深色图标」标志还留着，
+            // 状态栏图标就变成深色字压在深色底上看不见了
+            int flags = 0;
+            if (!md3.dark) {
+                flags = View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR;
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                    flags |= View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR;
+                }
             }
             getWindow().getDecorView().setSystemUiVisibility(flags);
         }
@@ -248,6 +254,22 @@ public class MainActivity extends Activity {
         }
         rootView.addView(main);
         setContentView(rootView);
+        applyInsets();
+    }
+
+    /**
+     * 把底部系统栏（手势导航条）的高度垫到根布局下面，
+     * 否则「开始转换 / 取消」那一排按钮会被导航条压住。
+     * 键盘弹出时同样把操作区顶上去，输入框不会被挡。
+     */
+    @SuppressWarnings("deprecation")
+    private void applyInsets() {
+        rootView.setOnApplyWindowInsetsListener((v, insets) -> {
+            int bottom = insets.getSystemWindowInsetBottom();
+            if (v.getPaddingBottom() != bottom) v.setPadding(0, 0, 0, bottom);
+            return insets;
+        });
+        rootView.requestApplyInsets();
     }
 
     /** 竖向占满剩余高度 */
@@ -357,20 +379,14 @@ public class MainActivity extends Activity {
         watchPath(inPath);
         c.addView(md3.textField("漫画目录或图片文件", inPath));
 
-        pdfPwdIn = new EditText(this);
-        pdfPwdIn.setInputType(android.text.InputType.TYPE_CLASS_TEXT
-                | android.text.InputType.TYPE_TEXT_VARIATION_PASSWORD);
-        c.addView(md3.textField("加密 PDF 的打开密码（没有就空着）", pdfPwdIn));
-
-        zipPwdIn = new EditText(this);
-        zipPwdIn.setInputType(android.text.InputType.TYPE_CLASS_TEXT
-                | android.text.InputType.TYPE_TEXT_VARIATION_PASSWORD);
-        c.addView(md3.textField("加密 ZIP / CBZ / 7z 的密码（没有就空着）", zipPwdIn));
+        outPath = new EditText(this);
+        watchPath(outPath);
+        c.addView(md3.textField("输出目录", outPath));
 
         LinearLayout r = new LinearLayout(this);
         r.setOrientation(LinearLayout.HORIZONTAL);
         r.setGravity(Gravity.CENTER_VERTICAL);
-        r.setPadding(0, md3.dp(12), 0, 0);
+        r.setPadding(0, md3.dp(4), 0, 0);
         scanBtn = md3.filledButton("扫描");
         scanBtn.setOnClickListener(v -> doScan());
         r.addView(scanBtn);
@@ -378,9 +394,16 @@ public class MainActivity extends Activity {
 
         c.addView(md3.divider());
 
-        outPath = new EditText(this);
-        watchPath(outPath);
-        c.addView(md3.textField("输出目录", outPath));
+        // 密码框放在扫描按钮后面：扫描不需要密码，扫到加密的书再回来填
+        pdfPwdIn = new EditText(this);
+        pdfPwdIn.setInputType(android.text.InputType.TYPE_CLASS_TEXT
+                | android.text.InputType.TYPE_TEXT_VARIATION_PASSWORD);
+        c.addView(md3.textField("加密 PDF 的密码（没有就空着）", pdfPwdIn, true));
+
+        zipPwdIn = new EditText(this);
+        zipPwdIn.setInputType(android.text.InputType.TYPE_CLASS_TEXT
+                | android.text.InputType.TYPE_TEXT_VARIATION_PASSWORD);
+        c.addView(md3.textField("加密 ZIP / CBZ / 7z 的密码", zipPwdIn, true));
         return c;
     }
 
@@ -439,6 +462,7 @@ public class MainActivity extends Activity {
 
         rtlRow = md3.switchRow("从右往左翻页", "日漫一般从右往左翻", stRtl,
                 v -> stRtl = v);
+        rtlSw = md3.switchOf(rtlRow);
         c.addView(rtlRow);
 
         c.addView(md3.switchRow("同名文件直接覆盖", "关掉就自动加序号", stOw,
@@ -448,6 +472,7 @@ public class MainActivity extends Activity {
         kindleRow.setOrientation(LinearLayout.VERTICAL);
         kindleRow.addView(md3.switchRow("Kindle 兼容模式", "图太大的话压小一点，画质会降", stKs,
                 v -> stKs = v));
+        kindleRow.setVisibility(outFormat == Converter.OUT_MOBI ? View.VISIBLE : View.GONE);
         c.addView(kindleRow);
 
         c.addView(md3.divider());
@@ -460,11 +485,11 @@ public class MainActivity extends Activity {
         pdfUserPwd = new EditText(this);
         pdfUserPwd.setInputType(android.text.InputType.TYPE_CLASS_TEXT
                 | android.text.InputType.TYPE_TEXT_VARIATION_PASSWORD);
-        pdfOutRow.addView(md3.textField("PDF 打开密码（留空就不加密）", pdfUserPwd));
+        pdfOutRow.addView(md3.textField("PDF 打开密码（留空不加密）", pdfUserPwd, true));
         pdfOwnerPwd = new EditText(this);
         pdfOwnerPwd.setInputType(android.text.InputType.TYPE_CLASS_TEXT
                 | android.text.InputType.TYPE_TEXT_VARIATION_PASSWORD);
-        pdfOutRow.addView(md3.textField("PDF 权限密码（留空则同打开密码）", pdfOwnerPwd));
+        pdfOutRow.addView(md3.textField("PDF 权限密码（留空同打开密码）", pdfOwnerPwd, true));
         c.addView(pdfOutRow);
 
         cbzOutRow = new LinearLayout(this);
@@ -473,7 +498,7 @@ public class MainActivity extends Activity {
         cbzPwdOut = new EditText(this);
         cbzPwdOut.setInputType(android.text.InputType.TYPE_CLASS_TEXT
                 | android.text.InputType.TYPE_TEXT_VARIATION_PASSWORD);
-        cbzOutRow.addView(md3.textField("CBZ 密码（留空就不加密）", cbzPwdOut));
+        cbzOutRow.addView(md3.textField("CBZ 密码（留空不加密）", cbzPwdOut, true));
         c.addView(cbzOutRow);
         return c;
     }
@@ -636,7 +661,8 @@ public class MainActivity extends Activity {
             if (n.length() > 600) n = n.substring(0, 600) + "…";
             body += "\n\n" + n;
         }
-        md3.dialog("发现新版本", md3.bodyMedium(body, md3.onSurfaceVariant),
+        md3.dialog("发现新版本",
+                md3.scrollWrap(md3.bodyMedium(body, md3.onSurfaceVariant), 360),
                 "立即更新", () -> startUpdate(rel),
                 "以后再说", null).show();
     }
@@ -653,7 +679,6 @@ public class MainActivity extends Activity {
             try {
                 Updater.download(rel, dest, pct -> runOnUiThread(() -> {
                     setUpdateHint("下载中 " + pct + "%");
-                    if (pageBar != null) pageBar.setFraction(pct / 100f);
                 }));
             } catch (Throwable t) {
                 err = t.getMessage() != null ? t.getMessage() : t.toString();
@@ -662,7 +687,6 @@ public class MainActivity extends Activity {
             runOnUiThread(() -> {
                 updating = false;
                 updateBtn.setEnabled(true);
-                if (pageBar != null) pageBar.setFraction(0f);
                 if (error != null) {
                     setUpdateHint("下载失败：" + error);
                     appendLog("✗ 下载失败：" + error);
@@ -694,7 +718,8 @@ public class MainActivity extends Activity {
     }
 
     /** 操作区：状态 + 进度 + 按钮。手机在屏幕底部，平板在左栏底部。 */
-    private View buildActionArea(boolean inPane) {        LinearLayout f = new LinearLayout(this);
+    private View buildActionArea(boolean inPane) {
+        LinearLayout f = new LinearLayout(this);
         f.setOrientation(LinearLayout.VERTICAL);
         f.setBackgroundColor(inPane ? md3.surfaceContainerHigh : md3.surfaceContainerLow);
         int px = md3.dp(16);
@@ -755,7 +780,12 @@ public class MainActivity extends Activity {
             boolean on = idx == Converter.OUT_EPUB;
             rtlRow.setEnabled(on);
             rtlRow.setAlpha(on ? 1f : 0.4f);
+            if (rtlSw != null) rtlSw.setEnabled(on);
         }
+        // 记住上次选的格式，下次打开直接落在这一项
+        try {
+            getSharedPreferences(PREFS, MODE_PRIVATE).edit().putInt("fmt", idx).apply();
+        } catch (Throwable ignore) {}
     }
 
     // ================= 旋转 / 分屏 =================
@@ -858,6 +888,24 @@ public class MainActivity extends Activity {
         }
     }
 
+    /** 申请权限的结果：拿到存储权限后把权限卡片收起来、把目录补建好 */
+    @Override
+    public void onRequestPermissionsResult(int req, String[] perms, int[] grants) {
+        super.onRequestPermissionsResult(req, perms, grants);
+        if (req != REQ_PERM) return;
+        updatePermCard();
+        if (hasAllFiles()) {
+            ensureDirs();
+        } else {
+            for (int i = 0; i < grants.length; i++) {
+                if (grants[i] != PackageManager.PERMISSION_GRANTED) {
+                    toast("没给权限的话读不到漫画目录");
+                    break;
+                }
+            }
+        }
+    }
+
     private void requestAllFiles() {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
             // 依次尝试：本应用的「所有文件访问」页 → 特殊权限里的总列表 →
@@ -905,6 +953,8 @@ public class MainActivity extends Activity {
     protected void onResume() {
         super.onResume();
         updatePermCard();
+        // 转换可能在后台结束或被系统停掉，回到前台时把按钮状态和真实状态对齐
+        if (!ConvertService.running && busy) setBusy(false);
         if (hasAllFiles()) {
             if (pendingPermCheck) {          // 刚从权限页回来，且这次真拿到权限了
                 pendingPermCheck = false;
@@ -951,16 +1001,38 @@ public class MainActivity extends Activity {
         if (scanBtn != null) scanBtn.setEnabled(false);
         countText.setText("扫描中…");
         final boolean rec = stRec;
-        final File outDir = new File(outPath.getText().toString().trim());
+        String op = outPath.getText().toString().trim();
+        // 输出目录空着时用默认输出目录当排除项，不然输出目录会被当成书扫进来
+        final File outDir = new File(TextUtils.isEmpty(op) ? defaultOut() : op);
         new Thread(() -> {
-            // 输出目录整个跳过，免得把上次转出来的东西又当书扫一遍
-            final List<Scanner.Item> found = Scanner.scan(dir, rec, outDir);
+            List<Scanner.Item> found = null;
+            String err = null;
+            try {
+                // 输出目录整个跳过，免得把上次转出来的东西又当书扫一遍
+                found = Scanner.scan(dir, rec, outDir);
+            } catch (Throwable t) {
+                err = t.getMessage() != null && !t.getMessage().isEmpty()
+                        ? t.getMessage() : t.getClass().getSimpleName();
+            }
+            final List<Scanner.Item> foundF = found;
+            final String errF = err;
             runOnUiThread(() -> {
+                if (errF != null) {
+                    // 扫描抛异常时必须把按钮和文案恢复，否则「扫描」永远点不动
+                    countText.setText("扫描失败");
+                    if (scanBtn != null) scanBtn.setEnabled(true);
+                    appendLog("✗ 扫描失败：" + errF);
+                    toast("扫描失败：" + errF);
+                    return;
+                }
                 items.clear();
-                items.addAll(found);
+                items.addAll(foundF);
                 rebuildList();
                 if (scanBtn != null) scanBtn.setEnabled(true);
-                appendLog("扫描 " + path + " → " + found.size() + " 本");
+                appendLog("扫描 " + path + " → " + foundF.size() + " 本");
+                if (Scanner.truncated) {
+                    appendLog("⚠ 书太多了，只扫到前 5000 本，剩下的没列出来");
+                }
             });
         }).start();
     }
@@ -1027,8 +1099,18 @@ public class MainActivity extends Activity {
     /** ListView 用回收的适配器，几百本也不卡 */
     private final class PickAdapter extends BaseAdapter {
         private final List<Scanner.Item> data;
+        private final TextView summary;
 
-        PickAdapter(List<Scanner.Item> data) { this.data = data; }
+        PickAdapter(List<Scanner.Item> data, TextView summary) {
+            this.data = data;
+            this.summary = summary;
+        }
+
+        private void refreshSummary() {
+            int sel = 0;
+            for (Scanner.Item it : data) if (it.selected) sel++;
+            summary.setText("共 " + data.size() + " 本，已选 " + sel + " 本");
+        }
 
         @Override public int getCount() { return data.size(); }
         @Override public Object getItem(int p) { return data.get(p); }
@@ -1047,7 +1129,10 @@ public class MainActivity extends Activity {
             r.box.setOnCheckedChangeListener(null);
             md3.bindListRow(r, it.name() + "  [" + it.kind + "]",
                     it.sizeText(), it.selected, pos % 2 == 1);
-            r.box.setOnCheckedChangeListener((bv, checked) -> it.selected = checked);
+            r.box.setOnCheckedChangeListener((bv, checked) -> {
+                it.selected = checked;
+                refreshSummary();   // 勾选后立刻更新「已选 N 本」
+            });
             r.root.setOnClickListener(v -> r.box.setChecked(!r.box.isChecked()));
             return r.root;
         }
@@ -1059,8 +1144,13 @@ public class MainActivity extends Activity {
             toast("先扫描");
             return;
         }
+        // 记下进入弹窗前的勾选，取消时原样恢复
+        final boolean[] before = new boolean[items.size()];
         int sel = 0;
-        for (Scanner.Item it : items) if (it.selected) sel++;
+        for (int i = 0; i < items.size(); i++) {
+            before[i] = items.get(i).selected;
+            if (before[i]) sel++;
+        }
 
         TextView sub = md3.bodySmall("共 " + items.size() + " 本，已选 " + sel + " 本",
                 md3.onSurfaceVariant);
@@ -1070,9 +1160,9 @@ public class MainActivity extends Activity {
         lv.setDivider(null);
         lv.setDividerHeight(0);
         lv.setBackgroundColor(md3.surfaceContainerHigh);
-        lv.setAdapter(new PickAdapter(items));
+        lv.setAdapter(new PickAdapter(items, sub));
         lv.setLayoutParams(new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, md3.dp(400)));
+                ViewGroup.LayoutParams.MATCH_PARENT, md3.dialogContentMaxH(400)));
 
         LinearLayout box = new LinearLayout(this);
         box.setOrientation(LinearLayout.VERTICAL);
@@ -1082,7 +1172,13 @@ public class MainActivity extends Activity {
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
 
         md3.dialog("选要转的书", box, "确定",
-                () -> rebuildList(), "取消", () -> rebuildList()).show();
+                () -> rebuildList(),
+                "取消", () -> {
+                    for (int i = 0; i < items.size() && i < before.length; i++) {
+                        items.get(i).selected = before[i];
+                    }
+                    rebuildList();
+                }).show();
     }
 
     private void showLogDialog() {
@@ -1097,7 +1193,7 @@ public class MainActivity extends Activity {
         t.setBackground(md3.filled(md3.surfaceContainerLowest, md3.shapeSmall()));
         sv.addView(t);
         sv.setLayoutParams(new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, md3.dp(380)));
+                ViewGroup.LayoutParams.MATCH_PARENT, md3.dialogContentMaxH(380)));
         md3.dialog("记录", sv, "关闭", null, null, null).show();
     }
 
@@ -1154,7 +1250,7 @@ public class MainActivity extends Activity {
             msg.setLineSpacing(md3.dp(4), 1f);
             msg.setLayoutParams(new LinearLayout.LayoutParams(
                     ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
-            md3.dialog("关于 MOBI", msg,
+            md3.dialog("关于 MOBI", md3.scrollWrap(msg, 360),
                     "还是继续", () -> startConvert(sel, dir, opt),
                     "换成 EPUB", () -> selectFormat(Converter.OUT_EPUB)).show();
             return;

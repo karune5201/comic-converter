@@ -89,8 +89,12 @@ public final class Converter {
             File out = new File(outDir, safeName(title) + extOf(opt.outFormat));
             if (out.exists() && !opt.overwrite) {
                 out = uniquify(out);
-            } else if (out.exists() && opt.overwrite && opt.outFormat == OUT_IMAGES) {
+            } else if (out.exists() && opt.overwrite && opt.outFormat == OUT_IMAGES
+                    && !samePath(out, item.file)) {
+                // 输出目录和输入目录撞在一起时绝不能删：那删掉的是源漫画
                 deleteTree(out);
+            } else if (out.exists() && opt.overwrite && opt.outFormat == OUT_IMAGES) {
+                out = uniquify(out);
             }
             r.outFile = out;
 
@@ -266,5 +270,14 @@ public final class Converter {
             if (!c.exists()) return c;
         }
         return f;
+    }
+
+    /** 路径是不是同一个位置（比较规范化后的绝对路径） */
+    private static boolean samePath(File a, File b) {
+        try {
+            return a.getCanonicalPath().equals(b.getCanonicalPath());
+        } catch (Throwable t) {
+            return a.getAbsolutePath().equals(b.getAbsolutePath());
+        }
     }
 }

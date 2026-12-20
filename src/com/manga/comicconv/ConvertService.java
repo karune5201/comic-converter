@@ -54,6 +54,8 @@ public class ConvertService extends Service {
         String action = intent != null ? intent.getAction() : null;
         if (ACTION_CANCEL.equals(action)) {
             cancelFlag.set(true);
+            // 已经没有在跑的任务了，取消请求不能把服务留在后台
+            if (!running) stopSelf();
             return START_NOT_STICKY;
         }
         if (running) return START_NOT_STICKY;

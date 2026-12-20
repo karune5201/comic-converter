@@ -8,6 +8,9 @@ import java.util.List;
 /** 扫目录，找出里面有哪些"书"（压缩包 / PDF / EPUB / 图片目录）。 */
 public final class Scanner {
 
+    /** 上一次 scan() 是否因为书太多（超过 5000 本）被截断 */
+    public static volatile boolean truncated;
+
     /** 一本书 */
     public static class Item {
         public File file;
@@ -66,6 +69,7 @@ public final class Scanner {
      * 输出目录放在漫画目录里面时，不跳过就会把上一轮转出来的 PDF/CBZ 当成新书再扫一遍。
      */
     public static List<Item> scan(File dir, boolean recursive, File exclude) {
+        truncated = false;
         // 输出目录就是扫描根目录时不能跳过：那样会把整棵目录树都排除掉，
         // 结果一本都扫不到。只有输出目录在扫描目录「里面」时才需要排除。
         if (exclude != null && samePath(dir, exclude)) exclude = null;
@@ -92,7 +96,11 @@ public final class Scanner {
     }
 
     private static void scanInto(File dir, boolean recursive, List<Item> out, int depth, File exclude) {
-        if (dir == null || !dir.isDirectory() || depth > 12 || out.size() > 5000) return;
+        if (dir == null || !dir.isDirectory() || depth > 12) return;
+        if (out.size() > 5000) {
+            truncated = true;
+            return;
+        }
         if (exclude != null && samePath(dir, exclude)) return;
         File[] fs = dir.listFiles();
         if (fs == null) return;

@@ -46,6 +46,10 @@ public final class Converter {
         public String language = "zh";
         /** 加密 PDF 的打开密码（输入用） */
         public String pdfPassword = "";
+        /** 加密压缩包（ZIP/CBZ/7z/CB7）的密码（输入用） */
+        public String zipPassword = "";
+        /** CBZ 输出加密密码；空表示不加密 */
+        public String cbzPassword = "";
         /** PDF 输出加密：用户打开密码；空表示不加密 */
         public String pdfUserPassword = "";
         /** PDF 输出加密：所有者（权限）密码；空则与打开密码相同 */
@@ -76,7 +80,7 @@ public final class Converter {
         ComicSource src = null;
         ComicWriter dst = null;
         try {
-            src = Scanner.openSource(item, opt.pdfRasterDpi, opt.pdfPassword);
+            src = Scanner.openSource(item, opt.pdfRasterDpi, opt.pdfPassword, opt.zipPassword);
             src.open();
             int n = src.pageCount();
             r.pages = n;
@@ -107,7 +111,9 @@ public final class Converter {
                     break;
                 }
                 case OUT_CBZ: {
-                    dst = new CbzWriter(out, new CbzWriter.Options());
+                    CbzWriter.Options o = new CbzWriter.Options();
+                    o.cbzPassword = opt.cbzPassword;
+                    dst = new CbzWriter(out, o);
                     break;
                 }
                 case OUT_IMAGES: {

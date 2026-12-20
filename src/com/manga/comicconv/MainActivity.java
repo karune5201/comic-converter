@@ -66,13 +66,13 @@ public class MainActivity extends Activity {
     private Md3 md3;
     private FrameLayout rootView;
 
-    private EditText inPath, outPath, authorBox, pdfPwdIn, pdfUserPwd, pdfOwnerPwd;
+    private EditText inPath, outPath, authorBox, pdfPwdIn, zipPwdIn, pdfUserPwd, pdfOwnerPwd, cbzPwdOut;
     private TextView statusText, logText, countText, formatHint, versionText, updateHint;
     private Button updateBtn;
     private boolean updating;
     private Md3.LinearProgress pageBar;
     private Button scanBtn, convertBtn, cancelBtn, pickBtn;
-    private LinearLayout listBox, permCard, kindleRow, rtlRow, pdfOutRow;
+    private LinearLayout listBox, permCard, kindleRow, rtlRow, pdfOutRow, cbzOutRow;
     private ScrollView pageScroll;
 
     private final List<TextView> chips = new ArrayList<>();
@@ -86,6 +86,7 @@ public class MainActivity extends Activity {
     // 界面重建时用来搬运的状态
     private String stIn = "", stOut = "", stAuthor = "";
     private String stPdfPwdIn = "", stPdfUserPwd = "", stPdfOwnerPwd = "";
+    private String stZipPwdIn = "", stCbzPwdOut = "";
     private boolean stRec = true, stRtl = true, stOw = false, stKs = false;
     private boolean busy;
 
@@ -361,6 +362,11 @@ public class MainActivity extends Activity {
                 | android.text.InputType.TYPE_TEXT_VARIATION_PASSWORD);
         c.addView(md3.textField("加密 PDF 的打开密码（没有就空着）", pdfPwdIn));
 
+        zipPwdIn = new EditText(this);
+        zipPwdIn.setInputType(android.text.InputType.TYPE_CLASS_TEXT
+                | android.text.InputType.TYPE_TEXT_VARIATION_PASSWORD);
+        c.addView(md3.textField("加密 ZIP / CBZ / 7z 的密码（没有就空着）", zipPwdIn));
+
         LinearLayout r = new LinearLayout(this);
         r.setOrientation(LinearLayout.HORIZONTAL);
         r.setGravity(Gravity.CENTER_VERTICAL);
@@ -460,6 +466,15 @@ public class MainActivity extends Activity {
                 | android.text.InputType.TYPE_TEXT_VARIATION_PASSWORD);
         pdfOutRow.addView(md3.textField("PDF 权限密码（留空则同打开密码）", pdfOwnerPwd));
         c.addView(pdfOutRow);
+
+        cbzOutRow = new LinearLayout(this);
+        cbzOutRow.setOrientation(LinearLayout.VERTICAL);
+        cbzOutRow.setVisibility(outFormat == Converter.OUT_CBZ ? View.VISIBLE : View.GONE);
+        cbzPwdOut = new EditText(this);
+        cbzPwdOut.setInputType(android.text.InputType.TYPE_CLASS_TEXT
+                | android.text.InputType.TYPE_TEXT_VARIATION_PASSWORD);
+        cbzOutRow.addView(md3.textField("CBZ 密码（留空就不加密）", cbzPwdOut));
+        c.addView(cbzOutRow);
         return c;
     }
 
@@ -733,6 +748,9 @@ public class MainActivity extends Activity {
         if (pdfOutRow != null) {
             pdfOutRow.setVisibility(idx == Converter.OUT_PDF ? View.VISIBLE : View.GONE);
         }
+        if (cbzOutRow != null) {
+            cbzOutRow.setVisibility(idx == Converter.OUT_CBZ ? View.VISIBLE : View.GONE);
+        }
         if (rtlRow != null) {
             boolean on = idx == Converter.OUT_EPUB;
             rtlRow.setEnabled(on);
@@ -760,6 +778,8 @@ public class MainActivity extends Activity {
         if (pdfPwdIn != null) stPdfPwdIn = pdfPwdIn.getText().toString();
         if (pdfUserPwd != null) stPdfUserPwd = pdfUserPwd.getText().toString();
         if (pdfOwnerPwd != null) stPdfOwnerPwd = pdfOwnerPwd.getText().toString();
+        if (zipPwdIn != null) stZipPwdIn = zipPwdIn.getText().toString();
+        if (cbzPwdOut != null) stCbzPwdOut = cbzPwdOut.getText().toString();
     }
 
     private void applyState() {
@@ -769,6 +789,8 @@ public class MainActivity extends Activity {
         pdfPwdIn.setText(stPdfPwdIn);
         pdfUserPwd.setText(stPdfUserPwd);
         pdfOwnerPwd.setText(stPdfOwnerPwd);
+        zipPwdIn.setText(stZipPwdIn);
+        cbzPwdOut.setText(stCbzPwdOut);
         selectFormat(outFormat);
         rebuildList();
         renderLogTail();
@@ -1117,6 +1139,8 @@ public class MainActivity extends Activity {
         opt.pdfPassword = pdfPwdIn.getText().toString();
         opt.pdfUserPassword = pdfUserPwd.getText().toString();
         opt.pdfOwnerPassword = pdfOwnerPwd.getText().toString();
+        opt.zipPassword = zipPwdIn.getText().toString();
+        opt.cbzPassword = cbzPwdOut.getText().toString();
 
         if (outFormat == Converter.OUT_MOBI && !opt.kindleSafe) {
             TextView msg = md3.bodyMedium("MOBI 这格式有点老，一张图超过 127KB 就容易出问题，"

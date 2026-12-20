@@ -146,16 +146,21 @@ public final class Scanner {
     }
 
     public static ComicSource openSource(Item item, int pdfRasterDpi, String pdfPassword) {
+        return openSource(item, pdfRasterDpi, pdfPassword, null);
+    }
+
+    public static ComicSource openSource(Item item, int pdfRasterDpi, String pdfPassword,
+                                         String zipPassword) {
         if (item.isFolder) return new FolderSource(item.file);
         File f = item.file;
         byte[] h = Io.head(f, 16);
         // 魔数优先：扩展名写错的文件也能认出来
         if (Io.isZip(h)) {
             String n = f.getName().toLowerCase();
-            return n.endsWith(".epub") ? new EpubSource(f) : new ZipSource(f);
+            return n.endsWith(".epub") ? new EpubSource(f) : new ZipSource(f, zipPassword);
         }
         if (Io.isRar4(h) || Io.isRar5(h)) return new RarSource(f);
-        if (Io.is7z(h)) return new SevenZSource(f);
+        if (Io.is7z(h)) return new SevenZSource(f, zipPassword);
         if (Io.isPdf(h)) return new PdfSource(f, pdfRasterDpi, pdfPassword);
         if (Io.isMobi(h)) return new MobiSource(f);
         if (Io.isGzip(h) || Io.isBzip2(h) || Io.isXz(h)) return new TarSource(f);
@@ -171,6 +176,6 @@ public final class Scanner {
                 || n.endsWith(".prc")) {
             return new MobiSource(f);
         }
-        return new ZipSource(f);
+        return new ZipSource(f, zipPassword);
     }
 }

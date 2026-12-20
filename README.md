@@ -6,6 +6,7 @@
 - **格式覆盖全**：ZIP / CBZ / RAR / CBR / 7z / TAR / EPUB / PDF / MOBI / AZW3 / 文件夹
 - **图片也能直接转**：单张图片（JPG / PNG / WebP / GIF / BMP / AVIF / HEIC 等）或散图文件夹，可转成 PDF / EPUB / CBZ / MOBI
 - **PDF 密码**：能打开带打开密码的 PDF（RC4 40/128、AES-128、AES-256 R5/R6），输出 PDF 时可设打开密码和权限密码（AES-256）
+- **压缩包密码**：加密的 ZIP / CBZ（WinZip AES-128/192/256、传统 ZipCrypto）和 7z / CB7（含加密文件名）填上密码就能转；输出 CBZ 时可加 WinZip AES-256 密码
 - **Material Design 3** 界面，跟着系统深浅色走；手机单列、平板双栏
 - **支持 Android 5.0 起**（minSdk 21），不挑架构
 - 批量转换、进度通知、随时取消
@@ -32,6 +33,8 @@
 - **读加密 PDF**：在「加密 PDF 的打开密码」里填打开密码（用户密码或权限密码都行）。不填就按无密码打开。
 - **写加密 PDF**：输出格式选 PDF 后，会多出「PDF 打开密码」和「PDF 权限密码」两栏。打开密码留空就不加密；权限密码留空则和打开密码相同。
 - 输出的 PDF 用 AES-256（PDF 2.0 的 R6 安全处理器），`/P` 权限位为 -4（允许打印、复制、批注，不允许改内容）。
+- **读加密压缩包**：在「加密 ZIP / CBZ / 7z 的密码」里填密码。ZIP / CBZ 支持 WinZip AES-128/192/256 和传统 ZipCrypto；7z / CB7 支持内容加密和文件名加密（-mhe=on），密码按 7-Zip 的约定以 UTF-16LE 字节传入，非 ASCII 密码也能用。加密的 RAR / CBR 暂不支持（junrar 没有解密接口）。
+- **写加密 CBZ**：输出格式选 CBZ 后，会多出「CBZ 密码」一栏。留空就不加密；填了就按 WinZip AES-256（AE-2，method 99，条目本身仍是 STORED）加密，7-Zip、WinRAR、pyzipper 都能打开。
 - 密码只放在内存里，不会写进 SharedPreferences。
 
 ## 无损是怎么做到的
@@ -132,6 +135,8 @@ python3 tools/make_icon.py
 ## 已知限制
 
 - **RAR5 不支持**：junrar 1.0.1 只认 RAR4，遇到 RAR5 会明确报错而不是静默失败
+- **加密 RAR / CBR 不支持**：junrar 没有解密接口，填了压缩包密码也只会提示转不了
+- **加密 CBZ 的兼容性**：输出用 WinZip AES-256（AE-2），7-Zip / WinRAR / pyzipper 都认；Windows 资源管理器自带的压缩文件夹不认 AES 加密，会打不开
 - **MOBI6 单图约 127KB 上限**：漫画页普遍超标，真无损模式下老款 Kindle 可能显示不出这些页。要兼容性优先就开「Kindle 兼容模式」（降采样，有损）。亚马逊已弃用 MOBI，新设备建议直接选 EPUB
 - **PDF 输入依赖内存映射**：超出可用地址空间时会退回逐页栅格化（有损）
 - **PDF 输出里的 PNG 不是字节一致**（原因见上）

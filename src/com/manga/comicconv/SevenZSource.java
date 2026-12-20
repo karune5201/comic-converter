@@ -24,6 +24,8 @@ import java.util.List;
 public class SevenZSource implements ComicSource {
 
     private final File file;
+    /** 压缩包密码；null/空 = 没给 */
+    private final String password;
     private SevenZFile sz;
     private final List<String> names = new ArrayList<>();
     /** 每张图在压缩包里的绝对条目序号，用于顺序定位 */
@@ -34,7 +36,44 @@ public class SevenZSource implements ComicSource {
     private boolean closed;
 
     public SevenZSource(File file) {
+        this(file, null);
+    }
+
+    public SevenZSource(File file, String password) {
         this.file = file;
+        this.password = password == null || password.isEmpty() ? null : password;
+    }
+
+    /**
+     * 7z 的密码是 UTF-16LE 的字节（7-Zip 自己就是这么存的）。
+     * 有些老包用本地编码，UTF-16LE 解不开时再试 UTF-8 / GBK。
+     */
+    private SevenZFile openWithPassword() throws IOException {
+        if (password == null) return new SevenZFile(file);
+        byte[] primary = password.getBytes(java.nio.charset.StandardCharsets.UTF_16LE);
+        try {
+            return new SevenZFile(file, primary);
+        } catch (org.apache.commons.compress.PasswordRequiredException e) {
+            throw e;
+        } catch (Exception e) {
+            // 换 UTF-8 再试一次，还是不行就把原来的错误抛出去
+            try {
+                return new SevenZFile(file, password.getBytes("UTF-8"));
+            } catch (Exception ignore) {
+                throw e instanceof IOException ? (IOException) e : new IOException(e);
+            }
+        }
+    }
+
+    private IOException explain(Exception e) {
+        if (e instanceof org.apache.commons.compress.PasswordRequiredException) {
+            return new IOException("这个 7z 有密码，先在「压缩包密码」里填上：" + file.getName());
+        }
+        String m = e.getMessage();
+        if (m != null && m.contains("verification failed")) {
+            return new IOException("7z 密码不对：" + file.getName());
+        }
+        return new IOException("7z 打不开，可能密码不对或者文件坏了：" + file.getName(), e);
     }
 
     @Override
@@ -43,12 +82,12 @@ public class SevenZSource implements ComicSource {
             throw new IOException("这个文件不是 7z：" + file.getName());
         }
         try {
-            sz = new SevenZFile(file);
+            sz = openWithPassword();
         } catch (NoClassDefFoundError e) {
             throw new IOException("这个 7z 用了我没打包进去的压缩算法（" + e.getMessage()
                     + "）。先解压，或者转成 ZIP/CBZ：" + file.getName());
         } catch (Exception e) {
-            throw new IOException("7z 打不开，可能加了密码或者文件坏了：" + file.getName(), e);
+            throw explain(e);
         }
 
         // 1.11 没有 getEntries()，只能顺序枚举
@@ -79,11 +118,11 @@ public class SevenZSource implements ComicSource {
     private void reopen() throws IOException {
         if (sz != null) try { sz.close(); } catch (IOException ignore) {}
         try {
-            sz = new SevenZFile(file);
+            sz = openWithPassword();
         } catch (NoClassDefFoundError err) {
             throw new IOException("这个 7z 的压缩算法支持不了：" + err.getMessage());
         } catch (Exception ex) {
-            throw new IOException("再打开一次也失败了：" + file.getName(), ex);
+            throw explain(ex);
         }
         cursor = -1;
     }
@@ -126,6 +165,19 @@ public class SevenZSource implements ComicSource {
         } catch (NoClassDefFoundError err) {
             throw new IOException("第 " + (i + 1) + " 页用了不支持的压缩算法（"
                     + err.getMessage() + "）");
+        } catch (IOException err) {
+            if (err instanceof org.apache.commons.compress.PasswordRequiredException) {
+                throw new IOException("这个 7z 有密码，先在「压缩包密码」里填上：" + file.getName(), err);
+            }
+            String m = err.getMessage();
+            if (m != null && (m.contains("verification failed")
+                    || m.contains("Checksum verification failed"))) {
+                throw new IOException("7z 密码不对：" + file.getName(), err);
+            }
+            if (m != null && m.contains("corrupt")) {
+                throw new IOException("7z 里的数据解不开，可能密码不对：" + file.getName(), err);
+            }
+            throw err;
         }
     }
 

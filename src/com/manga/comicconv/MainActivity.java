@@ -33,7 +33,9 @@ import android.widget.TextView;
 
 import java.io.File;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 
 /**
  * 主界面。Material Design 3 + 响应式布局。
@@ -66,7 +68,7 @@ public class MainActivity extends Activity {
     private Md3 md3;
     private FrameLayout rootView;
 
-    private EditText inPath, outPath, authorBox, pdfPwdIn, zipPwdIn, pdfUserPwd, pdfOwnerPwd, cbzPwdOut;
+    private EditText inPath, outPath, authorBox, pdfUserPwd, pdfOwnerPwd, cbzPwdOut;
     private TextView statusText, logText, countText, formatHint, versionText, updateHint;
     private Button updateBtn;
     private boolean updating;
@@ -86,10 +88,17 @@ public class MainActivity extends Activity {
 
     // 界面重建时用来搬运的状态
     private String stIn = "", stOut = "", stAuthor = "";
-    private String stPdfPwdIn = "", stPdfUserPwd = "", stPdfOwnerPwd = "";
-    private String stZipPwdIn = "", stCbzPwdOut = "";
+    private String stPdfUserPwd = "", stPdfOwnerPwd = "";
+    private String stCbzPwdOut = "";
     private boolean stRec = true, stRtl = true, stOw = false, stKs = false;
     private boolean busy;
+
+    /** 输入文件密码（按绝对路径），只在内存里；遇到加密文件时弹框询问 */
+    private final Map<String, String> inputPwds = new HashMap<>();
+    /** 探测序号：扫描/转换并发触发时，只认最新一次 */
+    private int probeSeq;
+    /** 正在探测/询问输入密码（转换前检查用），防止连点「开始转换」 */
+    private boolean probing;
 
     private static final String[] FMT_NAMES = {"PDF", "EPUB", "CBZ", "MOBI", "图片"};
     private static final String[] FMT_HINTS = {
@@ -391,19 +400,6 @@ public class MainActivity extends Activity {
         scanBtn.setOnClickListener(v -> doScan());
         r.addView(scanBtn);
         c.addView(r);
-
-        c.addView(md3.divider());
-
-        // 密码框放在扫描按钮后面：扫描不需要密码，扫到加密的书再回来填
-        pdfPwdIn = new EditText(this);
-        pdfPwdIn.setInputType(android.text.InputType.TYPE_CLASS_TEXT
-                | android.text.InputType.TYPE_TEXT_VARIATION_PASSWORD);
-        c.addView(md3.textField("加密 PDF 的密码（没有就空着）", pdfPwdIn, true));
-
-        zipPwdIn = new EditText(this);
-        zipPwdIn.setInputType(android.text.InputType.TYPE_CLASS_TEXT
-                | android.text.InputType.TYPE_TEXT_VARIATION_PASSWORD);
-        c.addView(md3.textField("加密 ZIP / CBZ / 7z 的密码", zipPwdIn, true));
         return c;
     }
 
@@ -805,10 +801,8 @@ public class MainActivity extends Activity {
         if (inPath != null) stIn = inPath.getText().toString();
         if (outPath != null) stOut = outPath.getText().toString();
         if (authorBox != null) stAuthor = authorBox.getText().toString();
-        if (pdfPwdIn != null) stPdfPwdIn = pdfPwdIn.getText().toString();
         if (pdfUserPwd != null) stPdfUserPwd = pdfUserPwd.getText().toString();
         if (pdfOwnerPwd != null) stPdfOwnerPwd = pdfOwnerPwd.getText().toString();
-        if (zipPwdIn != null) stZipPwdIn = zipPwdIn.getText().toString();
         if (cbzPwdOut != null) stCbzPwdOut = cbzPwdOut.getText().toString();
     }
 
@@ -816,10 +810,8 @@ public class MainActivity extends Activity {
         inPath.setText(stIn);
         outPath.setText(stOut);
         authorBox.setText(stAuthor);
-        pdfPwdIn.setText(stPdfPwdIn);
         pdfUserPwd.setText(stPdfUserPwd);
         pdfOwnerPwd.setText(stPdfOwnerPwd);
-        zipPwdIn.setText(stZipPwdIn);
         cbzPwdOut.setText(stCbzPwdOut);
         selectFormat(outFormat);
         rebuildList();
@@ -1033,8 +1025,104 @@ public class MainActivity extends Activity {
                 if (Scanner.truncated) {
                     appendLog("⚠ 书太多了，只扫到前 5000 本，剩下的没列出来");
                 }
+                probePasswords(foundF, null);
             });
         }).start();
+    }
+
+    /**
+     * 后台探测哪些书需要打开密码，需要的话在 UI 上挨个弹框。
+     * done 非空时，全部问完后执行（转换前用）。
+     */
+    private void probePasswords(final List<Scanner.Item> list, final Runnable done) {
+        final int seq = ++probeSeq;
+        // 快照一份已记住的密码：后台线程不能直接读 UI 线程随时会改的 map
+        final Map<String, String> known = new HashMap<>(inputPwds);
+        new Thread(() -> {
+            final List<Scanner.Item> need = new ArrayList<>();
+            for (Scanner.Item it : list) {
+                if (it.isFolder || it.file == null) continue;
+                if (known.containsKey(it.file.getAbsolutePath())) continue;
+                if (EncryptProbe.needsPassword(it.file)) need.add(it);
+            }
+            runOnUiThread(() -> {
+                // 期间又扫了一次或页面已经关了：这次探测作废，别弹出旧结果的框
+                if (isFinishing() || isDestroyed()) return;
+                if (seq != probeSeq) {
+                    if (done != null) probing = false;   // 转换前的检查被打断，放开按钮
+                    return;
+                }
+                promptPasswords(need, 0, done, seq);
+            });
+        }, "comicconv-probe").start();
+    }
+
+    /** 依次询问 need 里每一本书的打开密码 */
+    private void promptPasswords(final List<Scanner.Item> need, final int idx,
+                                 final Runnable done, final int seq) {
+        if (isFinishing() || isDestroyed()) return;
+        if (seq != probeSeq) {
+            if (done != null) probing = false;
+            return;
+        }
+        if (idx >= need.size()) {
+            if (done != null) done.run();
+            return;
+        }
+        final Scanner.Item it = need.get(idx);
+        final EditText pwd = new EditText(this);
+        pwd.setInputType(android.text.InputType.TYPE_CLASS_TEXT
+                | android.text.InputType.TYPE_TEXT_VARIATION_PASSWORD);
+        LinearLayout box = new LinearLayout(this);
+        box.setOrientation(LinearLayout.VERTICAL);
+        TextView hint = md3.bodySmall("「" + it.name() + "」有打开密码，输入后才能转换（用户密码或权限密码都行）。",
+                md3.onSurfaceVariant);
+        box.addView(hint);
+        box.addView(md3.textField("打开密码", pwd, true));
+        Dialog dlg = md3.dialog("需要密码", box,
+                "确定", () -> {
+                    final String p = pwd.getText().toString();
+                    if (p.isEmpty()) {
+                        toast("密码不能为空");
+                        promptPasswords(need, idx, done, seq);
+                        return;
+                    }
+                    new Thread(() -> {
+                        final boolean ok = tryPassword(it, p);
+                        runOnUiThread(() -> {
+                            if (ok) {
+                                // 就算期间又扫了一次，验证过的密码也先记下
+                                inputPwds.put(it.file.getAbsolutePath(), p);
+                                promptPasswords(need, idx + 1, done, seq);
+                            } else if (seq == probeSeq) {
+                                toast("密码不对，再试一次");
+                                promptPasswords(need, idx, done, seq);
+                            }
+                        });
+                    }, "comicconv-pwcheck").start();
+                },
+                "跳过", () -> promptPasswords(need, idx + 1, done, seq));
+        // 不能按返回键/点外面直接关掉，否则密码没问完转换就被晾着
+        dlg.setCancelable(false);
+        dlg.setCanceledOnTouchOutside(false);
+        dlg.show();
+    }
+
+    /** 验证密码能不能真正读到内容（PDF 打开即校验；压缩包要读第一页） */
+    private static boolean tryPassword(Scanner.Item it, String pwd) {
+        ComicSource s = null;
+        try {
+            s = Scanner.openSource(it, 300, pwd, pwd);
+            s.open();
+            if (!Io.isPdf(Io.head(it.file, 8)) && s.pageCount() > 0) {
+                s.readPage(0);
+            }
+            return true;
+        } catch (Throwable t) {
+            return false;
+        } finally {
+            if (s != null) try { s.close(); } catch (Exception ignore) {}
+        }
     }
 
     private void rebuildList() {
@@ -1204,6 +1292,10 @@ public class MainActivity extends Activity {
             toast("已经在转了");
             return;
         }
+        if (probing) {
+            toast("正在检查密码，稍等");
+            return;
+        }
         List<Scanner.Item> sel = new ArrayList<>();
         for (Scanner.Item it : items) if (it.selected) sel.add(it);
         if (sel.isEmpty()) {
@@ -1232,11 +1324,23 @@ public class MainActivity extends Activity {
         opt.overwrite = stOw;
         opt.kindleSafe = stKs;
         opt.author = authorBox.getText().toString().trim();
-        opt.pdfPassword = pdfPwdIn.getText().toString();
         opt.pdfUserPassword = pdfUserPwd.getText().toString();
         opt.pdfOwnerPassword = pdfOwnerPwd.getText().toString();
-        opt.zipPassword = zipPwdIn.getText().toString();
         opt.cbzPassword = cbzPwdOut.getText().toString();
+        // 输入密码按每本书单独记，转换时由 ConvertService 逐本取用
+        opt.pdfPassword = "";
+        opt.zipPassword = "";
+
+        // 先探测选中的书有没有要密码的，缺的当场弹框问，问完再转
+        probing = true;
+        probePasswords(sel, () -> {
+            probing = false;
+            continueConvert(sel, dir, opt);
+        });
+    }
+
+    private void continueConvert(final List<Scanner.Item> sel, final File dir,
+                                 final Converter.Options opt) {
 
         if (outFormat == Converter.OUT_MOBI && !opt.kindleSafe) {
             TextView msg = md3.bodyMedium("MOBI 这格式有点老，一张图超过 127KB 就容易出问题，"
@@ -1251,10 +1355,16 @@ public class MainActivity extends Activity {
             msg.setLayoutParams(new LinearLayout.LayoutParams(
                     ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
             md3.dialog("关于 MOBI", md3.scrollWrap(msg, 360),
-                    "还是继续", () -> startConvert(sel, dir, opt),
+                    "还是继续", () -> startConvertWithPwds(sel, dir, opt),
                     "换成 EPUB", () -> selectFormat(Converter.OUT_EPUB)).show();
             return;
         }
+        startConvertWithPwds(sel, dir, opt);
+    }
+
+    private void startConvertWithPwds(List<Scanner.Item> sel, File dir,
+                                      Converter.Options opt) {
+        ConvertService.passwords = new HashMap<>(inputPwds);
         startConvert(sel, dir, opt);
     }
 

@@ -85,7 +85,7 @@ public final class WinZipAes {
         }
 
         if (password == null || password.isEmpty()) {
-            throw new IOException("这个压缩包有密码，先在「压缩包密码」里填上：" + e.getName());
+            throw new IOException("这个压缩包有密码，需要输入密码才能打开：" + e.getName());
         }
 
         if (method == METHOD_AES || aes != null) {

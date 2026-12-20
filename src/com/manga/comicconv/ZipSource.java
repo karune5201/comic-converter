@@ -113,7 +113,7 @@ public class ZipSource implements ComicSource {
 
         if (WinZipAes.isEncrypted(e)) {
             if (password == null) {
-                throw new IOException("这个压缩包有密码，先在「压缩包密码」里填上：" + file.getName());
+                throw new IOException("这个压缩包有密码，需要输入密码才能打开：" + file.getName());
             }
             InputStream raw = zf.getRawInputStream(e);
             byte[] data;

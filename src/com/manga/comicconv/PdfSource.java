@@ -69,6 +69,31 @@ public class PdfSource implements ComicSource {
 
     // ============================ 打开 ============================
 
+    /**
+     * 只判断这个 PDF 用空密码能不能打开；用于转换前决定要不要弹密码框。
+     * 返回 true 表示需要用户输入打开密码（有 /Encrypt 且空密码过不了）。
+     */
+    public static boolean needsPassword(File f) {
+        if (f == null || !f.isFile()) return false;
+        RandomAccessFile r = null;
+        try {
+            long len = f.length();
+            if (len <= 0 || len > Integer.MAX_VALUE - 64) return false;
+            r = new RandomAccessFile(f, "r");
+            Buf b = new Buf(r.getChannel().map(
+                    java.nio.channels.FileChannel.MapMode.READ_ONLY, 0, len));
+            Doc d = new Doc(b);
+            d.parse();
+            if (!d.encrypted) return false;
+            // 有些 PDF 只设了所有者密码，用户密码是空的，这种情况不用问
+            return !d.setupCrypt("");
+        } catch (Throwable t) {
+            return false;
+        } finally {
+            if (r != null) try { r.close(); } catch (Exception ignore) {}
+        }
+    }
+
     @Override
     public void open() throws Exception {
         if (!Io.isPdf(Io.head(file, 8))) {

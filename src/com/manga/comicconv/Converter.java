@@ -54,6 +54,24 @@ public final class Converter {
         public String pdfUserPassword = "";
         /** PDF 输出加密：所有者（权限）密码；空则与打开密码相同 */
         public String pdfOwnerPassword = "";
+
+        /** 复制一份，供批量转换里按书覆盖输入密码时用 */
+        public Options copy() {
+            Options o = new Options();
+            o.outFormat = outFormat;
+            o.rtl = rtl;
+            o.overwrite = overwrite;
+            o.kindleSafe = kindleSafe;
+            o.pdfRasterDpi = pdfRasterDpi;
+            o.author = author;
+            o.language = language;
+            o.pdfPassword = pdfPassword;
+            o.zipPassword = zipPassword;
+            o.cbzPassword = cbzPassword;
+            o.pdfUserPassword = pdfUserPassword;
+            o.pdfOwnerPassword = pdfOwnerPassword;
+            return o;
+        }
     }
 
     /** 单本转换结果 */

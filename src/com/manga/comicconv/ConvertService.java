@@ -41,6 +41,8 @@ public class ConvertService extends Service {
     public static volatile List<Scanner.Item> pending;
     public static volatile File outDir;
     public static volatile Converter.Options options;
+    /** 每本书各自的输入密码：文件绝对路径 -> 密码 */
+    public static volatile java.util.Map<String, String> passwords;
     public static final AtomicBoolean cancelFlag = new AtomicBoolean(false);
     public static volatile boolean running;
 
@@ -64,6 +66,8 @@ public class ConvertService extends Service {
                 ? new ArrayList<>(pending) : new ArrayList<Scanner.Item>();
         final File dir = outDir;
         final Converter.Options opt = options != null ? options : new Converter.Options();
+        final java.util.Map<String, String> pwdMap = passwords != null
+                ? new java.util.HashMap<>(passwords) : new java.util.HashMap<>();
         if (items.isEmpty() || dir == null) {
             stopSelf();
             return START_NOT_STICKY;
@@ -76,14 +80,15 @@ public class ConvertService extends Service {
 
         worker = new Thread(new Runnable() {
             @Override public void run() {
-                runBatch(items, dir, opt);
+                runBatch(items, dir, opt, pwdMap);
             }
         }, "comicconv-worker");
         worker.start();
         return START_NOT_STICKY;
     }
 
-    private void runBatch(List<Scanner.Item> items, File dir, Converter.Options opt) {
+    private void runBatch(List<Scanner.Item> items, File dir, Converter.Options opt,
+                          java.util.Map<String, String> pwdMap) {
         File tmp = new File(getCacheDir(), "spool");
         if (!tmp.exists()) tmp.mkdirs();
 
@@ -101,7 +106,14 @@ public class ConvertService extends Service {
                 updateNotif("(" + (b + 1) + "/" + bookTotal + ") " + it.name(),
                         b, bookTotal);
 
-                Converter.Result res = Converter.convert(it, dir, opt, tmp,
+                // 每本书用各自的打开密码（没记过就用空）
+                Converter.Options bookOpt = opt.copy();
+                String pwd = it.file != null
+                        ? pwdMap.get(it.file.getAbsolutePath()) : null;
+                bookOpt.pdfPassword = pwd != null ? pwd : "";
+                bookOpt.zipPassword = pwd != null ? pwd : "";
+
+                Converter.Result res = Converter.convert(it, dir, bookOpt, tmp,
                         new Converter.Progress() {
                             long last;
                             @Override public boolean onPage(int done, int total) {

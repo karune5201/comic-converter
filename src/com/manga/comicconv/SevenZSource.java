@@ -67,7 +67,7 @@ public class SevenZSource implements ComicSource {
 
     private IOException explain(Exception e) {
         if (e instanceof org.apache.commons.compress.PasswordRequiredException) {
-            return new IOException("这个 7z 有密码，先在「压缩包密码」里填上：" + file.getName());
+            return new IOException("这个 7z 有密码，需要输入密码才能打开：" + file.getName());
         }
         String m = e.getMessage();
         if (m != null && m.contains("verification failed")) {
@@ -167,7 +167,7 @@ public class SevenZSource implements ComicSource {
                     + err.getMessage() + "）");
         } catch (IOException err) {
             if (err instanceof org.apache.commons.compress.PasswordRequiredException) {
-                throw new IOException("这个 7z 有密码，先在「压缩包密码」里填上：" + file.getName(), err);
+                throw new IOException("这个 7z 有密码，需要输入密码才能打开：" + file.getName(), err);
             }
             String m = err.getMessage();
             if (m != null && (m.contains("verification failed")

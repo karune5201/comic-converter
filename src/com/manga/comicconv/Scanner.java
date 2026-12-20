@@ -49,6 +49,7 @@ public final class Scanner {
                 || n.endsWith(".prc")) {
             return "MOBI/AZW3";
         }
+        if (ComicSource.isImageName(f.getName())) return "图片";
         return null;
     }
 
@@ -69,6 +70,18 @@ public final class Scanner {
         // 结果一本都扫不到。只有输出目录在扫描目录「里面」时才需要排除。
         if (exclude != null && samePath(dir, exclude)) exclude = null;
         List<Item> out = new ArrayList<>();
+        // 输入也可以直接是一张图片文件
+        if (dir != null && dir.isFile()) {
+            String k = kindOf(dir);
+            if (k != null) {
+                Item it = new Item();
+                it.file = dir;
+                it.kind = k;
+                it.size = dir.length();
+                out.add(it);
+            }
+            return out;
+        }
         scanInto(dir, recursive, out, 0, exclude);
         Collections.sort(out, new java.util.Comparator<Item>() {
             @Override public int compare(Item a, Item b) {
@@ -102,6 +115,9 @@ public final class Scanner {
         for (File f : fs) {
             if (f.isFile()) {
                 String k = kindOf(f);
+                // 这一层有散图时，目录本身已经作为一本「图片目录」加进来了，
+                // 单张图片不再各算一本，免得同一批图被转两遍
+                if (hasLooseImages && "图片".equals(k)) continue;
                 if (k != null) {
                     Item it = new Item();
                     it.file = f;
@@ -126,6 +142,10 @@ public final class Scanner {
 
     /** 按文件内容/扩展名建对应的输入实现 */
     public static ComicSource openSource(Item item, int pdfRasterDpi) {
+        return openSource(item, pdfRasterDpi, null);
+    }
+
+    public static ComicSource openSource(Item item, int pdfRasterDpi, String pdfPassword) {
         if (item.isFolder) return new FolderSource(item.file);
         File f = item.file;
         byte[] h = Io.head(f, 16);
@@ -136,9 +156,13 @@ public final class Scanner {
         }
         if (Io.isRar4(h) || Io.isRar5(h)) return new RarSource(f);
         if (Io.is7z(h)) return new SevenZSource(f);
-        if (Io.isPdf(h)) return new PdfSource(f, pdfRasterDpi);
+        if (Io.isPdf(h)) return new PdfSource(f, pdfRasterDpi, pdfPassword);
         if (Io.isMobi(h)) return new MobiSource(f);
         if (Io.isGzip(h) || Io.isBzip2(h) || Io.isXz(h)) return new TarSource(f);
+        // 单张图片：先按扩展名认，扩展名不对时再看图片魔数
+        if (ComicSource.isImageName(f.getName()) || ImageInfo.parse(Io.head(f, 64)).type != ImageInfo.T_UNKNOWN) {
+            return new ImageFileSource(f);
+        }
         // 魔数认不出来，按扩展名猜
         String n = f.getName().toLowerCase();
         if (n.endsWith(".cbt") || n.endsWith(".tar")) return new TarSource(f);

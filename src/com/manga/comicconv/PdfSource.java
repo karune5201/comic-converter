@@ -33,6 +33,7 @@ public class PdfSource implements ComicSource {
 
     private final File file;
     private final int rasterDpi;
+    private final String password;
 
     private RandomAccessFile raf;
     private Buf buf;                 // mmap 视图，不占堆
@@ -48,8 +49,13 @@ public class PdfSource implements ComicSource {
     private boolean closed;
 
     public PdfSource(File file, int rasterDpi) {
+        this(file, rasterDpi, null);
+    }
+
+    public PdfSource(File file, int rasterDpi, String password) {
         this.file = file;
         this.rasterDpi = rasterDpi > 0 ? rasterDpi : 300;
+        this.password = password == null ? "" : password;
     }
 
     private static final class PagePlan {
@@ -98,7 +104,11 @@ public class PdfSource implements ComicSource {
 
         int pageCount;
         if (doc != null && doc.encrypted) {
-            lossyNote("这个 PDF 加了密或者有权限限制，取不出里面的图，只能一页页截图");
+            if (!doc.setupCrypt(password)) {
+                throw new IOException(password == null || password.isEmpty()
+                        ? "这个 PDF 有打开密码，请填密码再试"
+                        : "PDF 密码不对，或者这种加密方式不支持");
+            }
         }
 
         if (doc != null && !doc.pages.isEmpty()) {
@@ -106,11 +116,6 @@ public class PdfSource implements ComicSource {
             for (int i = 0; i < pageCount; i++) {
                 PagePlan p = new PagePlan();
                 p.pageIndex = i;
-                if (doc.encrypted) {
-                    p.why = "PDF 加密了";
-                    plans.add(p);
-                    continue;
-                }
                 try {
                     int obj = doc.singleFullPageImage(doc.pages.get(i));
                     if (obj > 0) {
@@ -264,6 +269,9 @@ public class PdfSource implements ComicSource {
         Map<String, Object> dict;
         int dataStart;
         int dataLen;
+        /** 所在对象的对象号 / 代号（解密用）；-1 表示未知 */
+        int objNum = -1;
+        int gen;
     }
 
     static final class Doc {
@@ -280,6 +288,9 @@ public class PdfSource implements ComicSource {
         final List<Map<String, Object>> pages = new ArrayList<>();
         /** 有 /Encrypt：流和字符串都是密文，提取不了原图 */
         boolean encrypted;
+        /** 加密处理器；null 表示未加密或还没认证 */
+        PdfCrypt crypt;
+        int encryptObjNum = -1;
 
         Doc(Buf d) { this.d = d; }
 
@@ -296,11 +307,123 @@ public class PdfSource implements ComicSource {
                 scanAllObjects();   // xref 坏了就全文扫 "N 0 obj"
             }
             encrypted = trailer.containsKey("Encrypt");
-            buildPages();
-            if (pages.isEmpty()) {
-                scanAllObjects();
+            if (!encrypted) {
                 buildPages();
+                if (pages.isEmpty()) {
+                    scanAllObjects();
+                    buildPages();
+                }
             }
+        }
+
+        /**
+         * 解密参数就绪并验证密码，成功后建页树。
+         * 返回 false 表示密码不对或这套加密方式不支持。
+         */
+        boolean setupCrypt(String password) {
+            if (!encrypted) return true;
+            if (crypt != null) return true;
+            try {
+                Object eo = trailer.get("Encrypt");
+                if (eo instanceof Ref) encryptObjNum = ((Ref) eo).num;
+                Object ev = resolve(eo);
+                if (!(ev instanceof Map)) return false;
+                Map<?, ?> em = (Map<?, ?>) ev;
+
+                Object flt = resolve(em.get("Filter"));
+                if (flt instanceof Name && !"Standard".equals(((Name) flt).v)) return false;
+
+                int v = num(resolve(em.get("V")), 0);
+                int r = num(resolve(em.get("R")), 2);
+                int lenBits = num(resolve(em.get("Length")), 40);
+                int p = num(resolve(em.get("P")), -1);
+                boolean encMeta = !Boolean.FALSE.equals(resolve(em.get("EncryptMetadata")));
+
+                String stmF = nameOf(resolve(em.get("StmF")));
+                if (stmF == null) stmF = "Identity";
+                int cfm = 0;
+                if (v >= 4) {
+                    if ("Identity".equals(stmF)) {
+                        cfm = -1;       // 流不加密
+                    } else {
+                        Object cf = resolve(em.get("CF"));
+                        if (cf instanceof Map) {
+                            Object cfd = resolve(((Map<?, ?>) cf).get(stmF));
+                            if (cfd instanceof Map) {
+                                Object m = resolve(((Map<?, ?>) cfd).get("CFM"));
+                                String s = m instanceof Name ? ((Name) m).v : "";
+                                if ("AESV2".equals(s) || "AESV3".equals(s)) cfm = 1;
+                                else if ("V2".equals(s)) cfm = 0;
+                                else if ("None".equals(s)) cfm = -1;
+                                Object l = resolve(((Map<?, ?>) cfd).get("Length"));
+                                if (l instanceof Double && v == 4) {
+                                    int lb = (int) ((Double) l).doubleValue();
+                                    if (lb <= 32) lb *= 8;   // CF 的 Length 单位是字节
+                                    lenBits = lb;
+                                }
+                            }
+                        }
+                    }
+                }
+
+                byte[] o = bytes(em.get("O"));
+                byte[] u = bytes(em.get("U"));
+                byte[] oe = bytes(em.get("OE"));
+                byte[] ue = bytes(em.get("UE"));
+                byte[] perms = bytes(em.get("Perms"));
+                byte[] id0 = firstId();
+
+                PdfCrypt c = PdfCrypt.forReading(v, r, lenBits, cfm, encMeta, p,
+                        o, u, oe, ue, perms, id0);
+                if (!c.auth(password)) return false;
+                crypt = c;
+                buildPages();
+                if (pages.isEmpty()) {
+                    scanAllObjects();
+                    buildPages();
+                }
+                return true;
+            } catch (Exception e) {
+                return false;
+            }
+        }
+
+        static String nameOf(Object o) {
+            return o instanceof Name ? ((Name) o).v : null;
+        }
+
+        static byte[] bytes(Object o) {
+            if (o instanceof byte[]) return (byte[]) o;
+            if (o instanceof String) return ((String) o).getBytes(StandardCharsets.ISO_8859_1);
+            return new byte[0];
+        }
+
+        byte[] firstId() {
+            Object id = trailer.get("ID");
+            if (id instanceof List) {
+                List<?> l = (List<?>) id;
+                if (!l.isEmpty()) return bytes(resolve(l.get(0)));
+            }
+            return new byte[0];
+        }
+
+        boolean cryptExempt(PStream st) {
+            if (st.objNum < 0 || st.objNum == encryptObjNum) return true;
+            Object t = st.dict.get("Type");
+            if (t instanceof Name) {
+                String s = ((Name) t).v;
+                if ("XRef".equals(s)) return true;
+            }
+            return false;
+        }
+
+        /** 取出流的原始字节（必要时先解密） */
+        byte[] rawStream(PStream st) throws IOException {
+            byte[] data = d.slice(st.dataStart, st.dataLen);
+            if (crypt != null && !cryptExempt(st)) {
+                data = crypt.decryptStream(st.objNum, st.gen, data);
+            }
+            return data;
         }
 
         int findStartXref() throws IOException {
@@ -452,7 +575,12 @@ public class PdfSource implements ComicSource {
         }
 
         static int num(Object o, int def) {
-            if (o instanceof Double) return (int) ((Double) o).doubleValue();
+            if (o instanceof Double) {
+                double d = (Double) o;
+                // /P 是 32 位有符号数，但不少工具按无符号写（如 4294967292 = -4），
+                // 直接 (int) double 会饱和成 Integer.MAX_VALUE，密钥就派生错了。
+                if (d >= -2147483648.0 && d <= 4294967295.0) return (int) (long) d;
+            }
             return def;
         }
 
@@ -510,6 +638,8 @@ public class PdfSource implements ComicSource {
                 Map<String, Object> dict = val instanceof Map
                         ? (Map<String, Object>) val : new HashMap<String, Object>();
                 st.dict = dict;
+                if (a instanceof Double) st.objNum = (int) ((Double) a).doubleValue();
+                if (b instanceof Double) st.gen = (int) ((Double) b).doubleValue();
                 st.dataStart = lx.pos;
                 int declared = num(resolve(dict.get("Length")), -1);
                 if (declared >= 0 && lx.pos + declared <= d.len()
@@ -719,7 +849,12 @@ public class PdfSource implements ComicSource {
                                     if (fl.size() != 1 || !"DCTDecode".equals(fl.get(0))) {
                                         return null;
                                     }
-                                    byte[] jpg = d.slice(ps.dataStart, ps.dataLen);
+                                    byte[] jpg;
+                                    try {
+                                        jpg = rawStream(ps);
+                                    } catch (IOException e) {
+                                        return null;
+                                    }
                                     ImageInfo ii = ImageInfo.parse(jpg);
                                     if (!ii.isJpeg() || ii.width <= 0
                                             || ii.jpegComponents == 4) return null;
@@ -821,7 +956,7 @@ public class PdfSource implements ComicSource {
 
             if ("DCTDecode".equals(last) && filters.size() == 1) {
                 // 原始 JPEG，直接取字节
-                byte[] jpg = d.slice(st.dataStart, st.dataLen);
+                byte[] jpg = rawStream(st);
                 ImageInfo ii = ImageInfo.parse(jpg);
                 if (ii.isJpeg() && ii.width > 0) {
                     // CMYK JPEG 交给栅格化，省得颜色翻转处理不对
@@ -896,7 +1031,7 @@ public class PdfSource implements ComicSource {
 
         /** 解码流（只处理 Flate + 预测器；其它过滤器原样返回） */
         byte[] decodeStream(PStream st) throws IOException {
-            byte[] data = d.slice(st.dataStart, st.dataLen);
+            byte[] data = rawStream(st);
             List<String> fs = filterChain(st.dict);
             for (String f : fs) {
                 if ("FlateDecode".equals(f) || "Fl".equals(f)) {

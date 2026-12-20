@@ -5,13 +5,15 @@ dist/
 *.idsig
 *.aab
 
-# 签名相关，绝对不要提交
+# 签名相关：只跟踪 signing/ 下的发布密钥（统一签名，保证能覆盖安装），
+# 其余临时密钥 / 密码文件不要提交
 *.jks
 *.keystore
 *.p12
 *.pass
 release.jks
 release.jks.pass
+!signing/comicconv-release.jks
 
 # 编译中间产物
 *.class

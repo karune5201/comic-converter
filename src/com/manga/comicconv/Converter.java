@@ -44,6 +44,12 @@ public final class Converter {
         public int pdfRasterDpi = 300;
         public String author = "";
         public String language = "zh";
+        /** 加密 PDF 的打开密码（输入用） */
+        public String pdfPassword = "";
+        /** PDF 输出加密：用户打开密码；空表示不加密 */
+        public String pdfUserPassword = "";
+        /** PDF 输出加密：所有者（权限）密码；空则与打开密码相同 */
+        public String pdfOwnerPassword = "";
     }
 
     /** 单本转换结果 */
@@ -70,7 +76,7 @@ public final class Converter {
         ComicSource src = null;
         ComicWriter dst = null;
         try {
-            src = Scanner.openSource(item, opt.pdfRasterDpi);
+            src = Scanner.openSource(item, opt.pdfRasterDpi, opt.pdfPassword);
             src.open();
             int n = src.pageCount();
             r.pages = n;
@@ -88,6 +94,8 @@ public final class Converter {
             switch (opt.outFormat) {
                 case OUT_PDF: {
                     PdfWriter.Options o = new PdfWriter.Options();
+                    o.userPassword = opt.pdfUserPassword;
+                    o.ownerPassword = opt.pdfOwnerPassword;
                     pdfW = new PdfWriter(out, o);
                     dst = pdfW;
                     break;

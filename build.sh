@@ -77,12 +77,15 @@ echo "[5/6] zipalign"
 "$ZIPALIGN" -f -p 4 "$BUILD/base.apk" "$BUILD/aligned.apk"
 
 echo "[6/6] 签名"
-# 签名信息一律从环境变量来，仓库里不放任何密钥。
+# 默认使用仓库里跟踪的发布密钥 signing/comicconv-release.jks，
+# 这样每次构建出来的 APK 签名一致，手机上才能覆盖安装。
 #   CC_KEYSTORE  密钥库路径
 #   CC_STOREPASS 密钥库密码
 #   CC_KEYPASS   密钥密码（PKCS12 下通常与 storepass 相同）
 #   CC_ALIAS     别名
-KS="${CC_KEYSTORE:-$PROJ/release.jks}"
+DEFAULT_KS="$PROJ/signing/comicconv-release.jks"
+DEFAULT_KS_PASS=comicconv
+KS="${CC_KEYSTORE:-$DEFAULT_KS}"
 KS_PASS="${CC_STOREPASS:-}"
 KEY_PASS="${CC_KEYPASS:-$KS_PASS}"
 KS_ALIAS="${CC_ALIAS:-comicconv}"
@@ -107,8 +110,16 @@ if [ ! -f "$KS" ]; then
 fi
 
 if [ -z "$KS_PASS" ]; then
-    echo "密钥库已存在但没提供密码，请设置 CC_STOREPASS" >&2
-    exit 1
+    if [ -f "$KS.pass" ]; then
+        KS_PASS=$(cat "$KS.pass")
+        KEY_PASS="${CC_KEYPASS:-$KS_PASS}"
+    elif [ "$KS" = "$DEFAULT_KS" ]; then
+        KS_PASS="$DEFAULT_KS_PASS"
+        KEY_PASS="${CC_KEYPASS:-$KS_PASS}"
+    else
+        echo "密钥库已存在但没提供密码，请设置 CC_STOREPASS" >&2
+        exit 1
+    fi
 fi
 
 "$APKSIGNER" sign --ks "$KS" \
@@ -119,6 +130,19 @@ fi
 echo
 echo "=== 验证 ==="
 "$APKSIGNER" verify -v --min-sdk-version $MIN_API "$DIST/$APP_NAME.apk"
+
+# 指纹比对：和 signing/fingerprint.txt 不一致时提示（签名一变，覆盖安装会失败）
+if [ -f "$PROJ/signing/fingerprint.txt" ]; then
+    WANT=$(tr -d ': \n\r' < "$PROJ/signing/fingerprint.txt" | tr 'a-f' 'A-F')
+    GOT=$("$APKSIGNER" verify --print-certs "$DIST/$APP_NAME.apk" 2>/dev/null \
+        | sed -n 's/.*certificate SHA-256 digest: //p' | head -1 | tr 'a-f' 'A-F')
+    if [ -n "$GOT" ] && [ "$GOT" != "$WANT" ]; then
+        echo "警告：APK 签名指纹与 signing/fingerprint.txt 不一致！" >&2
+        echo "  期望 $WANT" >&2
+        echo "  实际 $GOT" >&2
+    fi
+fi
+
 "$AAPT" dump badging "$DIST/$APP_NAME.apk" 2>/dev/null \
     | grep -E "^package|^sdkVersion|^targetSdkVersion|^application-label" || true
 echo

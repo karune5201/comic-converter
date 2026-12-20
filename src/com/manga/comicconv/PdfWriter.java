@@ -28,6 +28,10 @@ public class PdfWriter implements ComicWriter {
         public int dpi = 0;
         /** 允许有损回退（目前仅影响解码失败时的处理策略） */
         public boolean allowLossy = false;
+        /** 打开密码；非空则整个 PDF 用 AES-256 加密 */
+        public String userPassword = "";
+        /** 所有者（权限）密码；空则与打开密码相同 */
+        public String ownerPassword = "";
     }
 
     private final File outFile;
@@ -49,6 +53,10 @@ public class PdfWriter implements ComicWriter {
     private static final int OBJ_INFO = 3;
     /** 页相关对象从 4 号开始分配 */
     private int nextObj = 4;
+    /** 加密字典对象号；0 表示不加密 */
+    private int encryptObj;
+    private PdfCrypt crypt;
+    private String fileId;
 
     public PdfWriter(File outFile, Options opt) {
         this.outFile = outFile;
@@ -88,6 +96,9 @@ public class PdfWriter implements ComicWriter {
     /** 写一个带流的对象 */
     private void writeStreamObj(int num, String dictBody, byte[] data) throws Exception {
         mark(num);
+        if (crypt != null && num != encryptObj) {
+            data = crypt.encryptStream(num, 0, data);
+        }
         raw(num + " 0 obj\n<< " + dictBody + " /Length " + data.length + " >>\nstream\n");
         out.write(data, 0, data.length);
         raw("\nendstream\nendobj\n");
@@ -104,6 +115,15 @@ public class PdfWriter implements ComicWriter {
     public void begin(Meta meta) throws Exception {
         this.meta = meta != null ? meta : new Meta();
         out = new Counting(new BufferedOutputStream(new FileOutputStream(outFile), 1 << 16));
+        String up = opt.userPassword == null ? "" : opt.userPassword;
+        String op = opt.ownerPassword == null ? "" : opt.ownerPassword;
+        if (!up.isEmpty() || !op.isEmpty()) {
+            crypt = PdfCrypt.forWriting(up, op);
+            encryptObj = alloc();
+        }
+        byte[] idb = new byte[16];
+        new java.security.SecureRandom().nextBytes(idb);
+        fileId = PdfCrypt.hex(idb);
         // 头：版本 + 二进制标识注释
         raw("%PDF-1.7\n");
         out.write(new byte[]{'%', (byte) 0xE2, (byte) 0xE3, (byte) 0xCF, (byte) 0xD3});
@@ -344,18 +364,34 @@ public class PdfWriter implements ComicWriter {
 
         // Info
         String now = new SimpleDateFormat("yyyyMMddHHmmss", Locale.US).format(new Date());
+        boolean enc = crypt != null;
         writeDictObj(OBJ_INFO,
-                "/Title " + pdfText(meta.title)
-                        + " /Author " + pdfText(meta.author == null ? "" : meta.author)
-                        + " /Producer " + pdfText("ComicConv")
-                        + " /Creator " + pdfText("ComicConv")
-                        + " /CreationDate (D:" + now + "+00'00')"
-                        + " /ModDate (D:" + now + "+00'00')");
+                "/Title " + infoText(meta.title, enc)
+                        + " /Author " + infoText(meta.author == null ? "" : meta.author, enc)
+                        + " /Producer " + infoText("ComicConv", enc)
+                        + " /Creator " + infoText("ComicConv", enc)
+                        + " /CreationDate " + infoText("D:" + now + "+00'00'", enc)
+                        + " /ModDate " + infoText("D:" + now + "+00'00'", enc));
 
         // Catalog
         writeDictObj(OBJ_CATALOG,
                 "/Type /Catalog /Pages " + OBJ_PAGES + " 0 R"
                         + " /ViewerPreferences << /FitWindow true >>");
+
+        // 加密字典（AES-256 / R6）
+        if (enc) {
+            writeDictObj(encryptObj,
+                    "/Filter /Standard /V 5 /R 6 /Length 256"
+                            + " /CF << /StdCF << /Type /CryptFilter"
+                            + " /CFM /AESV3 /AuthEvent /DocOpen /Length 32 >> >>"
+                            + " /StmF /StdCF /StrF /StdCF"
+                            + " /O <" + PdfCrypt.hex(crypt.getO()) + ">"
+                            + " /U <" + PdfCrypt.hex(crypt.getU()) + ">"
+                            + " /OE <" + PdfCrypt.hex(crypt.getOE()) + ">"
+                            + " /UE <" + PdfCrypt.hex(crypt.getUE()) + ">"
+                            + " /Perms <" + PdfCrypt.hex(crypt.getPerms()) + ">"
+                            + " /P " + crypt.getP() + " /EncryptMetadata true");
+        }
 
         // xref
         int maxObj = offsets.size() - 1;
@@ -371,11 +407,11 @@ public class PdfWriter implements ComicWriter {
                 raw(String.format("%010d 00000 n \n", off));
             }
         }
-        String id = String.format("%016X", System.currentTimeMillis() * 1000003L);
         raw("trailer\n<< /Size " + (maxObj + 1)
                 + " /Root " + OBJ_CATALOG + " 0 R"
                 + " /Info " + OBJ_INFO + " 0 R"
-                + " /ID [<" + id + "> <" + id + ">] >>\n");
+                + (enc ? " /Encrypt " + encryptObj + " 0 R" : "")
+                + " /ID [<" + fileId + "> <" + fileId + ">] >>\n");
         raw("startxref\n" + xrefPos + "\n%%EOF\n");
         out.flush();
     }
@@ -420,6 +456,28 @@ public class PdfWriter implements ComicWriter {
         StringBuilder b = new StringBuilder("<FEFF");
         for (byte x : u) b.append(String.format("%02X", x & 0xff));
         return b.append('>').toString();
+    }
+
+    /** Info 里的文本；加密时所有字符串都要用文件密钥加密，写成十六进制串 */
+    private String infoText(String s, boolean enc) throws Exception {
+        if (s == null) s = "";
+        if (!enc) return pdfText(s);
+        byte[] raw;
+        boolean ascii = true;
+        for (int i = 0; i < s.length(); i++) {
+            if (s.charAt(i) < 32 || s.charAt(i) > 126) { ascii = false; break; }
+        }
+        if (ascii) {
+            raw = s.getBytes(StandardCharsets.ISO_8859_1);
+        } else {
+            byte[] u = s.getBytes(StandardCharsets.UTF_16BE);
+            raw = new byte[u.length + 2];
+            raw[0] = (byte) 0xFE;
+            raw[1] = (byte) 0xFF;
+            System.arraycopy(u, 0, raw, 2, u.length);
+        }
+        byte[] c = crypt.encryptString(OBJ_INFO, 0, raw);
+        return "<" + PdfCrypt.hex(c) + ">";
     }
 
     /** 扫 APP14 段看是不是 Adobe 写的 CMYK JPEG */

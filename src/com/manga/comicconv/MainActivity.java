@@ -66,13 +66,13 @@ public class MainActivity extends Activity {
     private Md3 md3;
     private FrameLayout rootView;
 
-    private EditText inPath, outPath, authorBox;
+    private EditText inPath, outPath, authorBox, pdfPwdIn, pdfUserPwd, pdfOwnerPwd;
     private TextView statusText, logText, countText, formatHint, versionText, updateHint;
     private Button updateBtn;
     private boolean updating;
     private Md3.LinearProgress pageBar;
     private Button scanBtn, convertBtn, cancelBtn, pickBtn;
-    private LinearLayout listBox, permCard, kindleRow, rtlRow;
+    private LinearLayout listBox, permCard, kindleRow, rtlRow, pdfOutRow;
     private ScrollView pageScroll;
 
     private final List<TextView> chips = new ArrayList<>();
@@ -85,6 +85,7 @@ public class MainActivity extends Activity {
 
     // 界面重建时用来搬运的状态
     private String stIn = "", stOut = "", stAuthor = "";
+    private String stPdfPwdIn = "", stPdfUserPwd = "", stPdfOwnerPwd = "";
     private boolean stRec = true, stRtl = true, stOw = false, stKs = false;
     private boolean busy;
 
@@ -353,7 +354,12 @@ public class MainActivity extends Activity {
 
         inPath = new EditText(this);
         watchPath(inPath);
-        c.addView(md3.textField("漫画目录", inPath));
+        c.addView(md3.textField("漫画目录或图片文件", inPath));
+
+        pdfPwdIn = new EditText(this);
+        pdfPwdIn.setInputType(android.text.InputType.TYPE_CLASS_TEXT
+                | android.text.InputType.TYPE_TEXT_VARIATION_PASSWORD);
+        c.addView(md3.textField("加密 PDF 的打开密码（没有就空着）", pdfPwdIn));
 
         LinearLayout r = new LinearLayout(this);
         r.setOrientation(LinearLayout.HORIZONTAL);
@@ -441,6 +447,19 @@ public class MainActivity extends Activity {
         c.addView(md3.divider());
         authorBox = new EditText(this);
         c.addView(md3.textField("作者，可以不填", authorBox));
+
+        pdfOutRow = new LinearLayout(this);
+        pdfOutRow.setOrientation(LinearLayout.VERTICAL);
+        pdfOutRow.setVisibility(outFormat == Converter.OUT_PDF ? View.VISIBLE : View.GONE);
+        pdfUserPwd = new EditText(this);
+        pdfUserPwd.setInputType(android.text.InputType.TYPE_CLASS_TEXT
+                | android.text.InputType.TYPE_TEXT_VARIATION_PASSWORD);
+        pdfOutRow.addView(md3.textField("PDF 打开密码（留空就不加密）", pdfUserPwd));
+        pdfOwnerPwd = new EditText(this);
+        pdfOwnerPwd.setInputType(android.text.InputType.TYPE_CLASS_TEXT
+                | android.text.InputType.TYPE_TEXT_VARIATION_PASSWORD);
+        pdfOutRow.addView(md3.textField("PDF 权限密码（留空则同打开密码）", pdfOwnerPwd));
+        c.addView(pdfOutRow);
         return c;
     }
 
@@ -711,6 +730,9 @@ public class MainActivity extends Activity {
         if (kindleRow != null) {
             kindleRow.setVisibility(idx == Converter.OUT_MOBI ? View.VISIBLE : View.GONE);
         }
+        if (pdfOutRow != null) {
+            pdfOutRow.setVisibility(idx == Converter.OUT_PDF ? View.VISIBLE : View.GONE);
+        }
         if (rtlRow != null) {
             boolean on = idx == Converter.OUT_EPUB;
             rtlRow.setEnabled(on);
@@ -735,12 +757,18 @@ public class MainActivity extends Activity {
         if (inPath != null) stIn = inPath.getText().toString();
         if (outPath != null) stOut = outPath.getText().toString();
         if (authorBox != null) stAuthor = authorBox.getText().toString();
+        if (pdfPwdIn != null) stPdfPwdIn = pdfPwdIn.getText().toString();
+        if (pdfUserPwd != null) stPdfUserPwd = pdfUserPwd.getText().toString();
+        if (pdfOwnerPwd != null) stPdfOwnerPwd = pdfOwnerPwd.getText().toString();
     }
 
     private void applyState() {
         inPath.setText(stIn);
         outPath.setText(stOut);
         authorBox.setText(stAuthor);
+        pdfPwdIn.setText(stPdfPwdIn);
+        pdfUserPwd.setText(stPdfUserPwd);
+        pdfOwnerPwd.setText(stPdfOwnerPwd);
         selectFormat(outFormat);
         rebuildList();
         renderLogTail();
@@ -885,7 +913,9 @@ public class MainActivity extends Activity {
         }
         final String path = p0;
         final File dir = new File(path);
-        if (!dir.isDirectory()) {
+        if (dir.isFile()) {
+            // 单张图片：直接当一本书扫
+        } else if (!dir.isDirectory()) {
             // 目录没有就建出来，建不出来才是真读不到
             if (!ensureDir(dir)) {
                 toast("这个目录不存在，也建不出来");
@@ -1084,6 +1114,9 @@ public class MainActivity extends Activity {
         opt.overwrite = stOw;
         opt.kindleSafe = stKs;
         opt.author = authorBox.getText().toString().trim();
+        opt.pdfPassword = pdfPwdIn.getText().toString();
+        opt.pdfUserPassword = pdfUserPwd.getText().toString();
+        opt.pdfOwnerPassword = pdfOwnerPwd.getText().toString();
 
         if (outFormat == Converter.OUT_MOBI && !opt.kindleSafe) {
             TextView msg = md3.bodyMedium("MOBI 这格式有点老，一张图超过 127KB 就容易出问题，"
@@ -1208,7 +1241,7 @@ public class MainActivity extends Activity {
     private void ensureOneDir(String path) {
         if (TextUtils.isEmpty(path)) return;
         File d = new File(path);
-        if (d.isDirectory()) return;                     // 本来就有，别刷屏
+        if (d.exists()) return;                          // 目录或单张图片文件，本来就有，别刷屏
         if (ensureDir(d)) {
             if (dirNoted.add("ok:" + path)) appendLog("建了目录：" + path);
         } else {

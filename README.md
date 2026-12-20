@@ -4,6 +4,8 @@
 
 - **真无损**：JPEG 按原始字节直接嵌入，PNG 搬运原始 IDAT 流，不解码、不重新压缩
 - **格式覆盖全**：ZIP / CBZ / RAR / CBR / 7z / TAR / EPUB / PDF / MOBI / AZW3 / 文件夹
+- **图片也能直接转**：单张图片（JPG / PNG / WebP / GIF / BMP / AVIF / HEIC 等）或散图文件夹，可转成 PDF / EPUB / CBZ / MOBI
+- **PDF 密码**：能打开带打开密码的 PDF（RC4 40/128、AES-128、AES-256 R5/R6），输出 PDF 时可设打开密码和权限密码（AES-256）
 - **Material Design 3** 界面，跟着系统深浅色走；手机单列、平板双栏
 - **支持 Android 5.0 起**（minSdk 21），不挑架构
 - 批量转换、进度通知、随时取消
@@ -22,6 +24,15 @@
 - 目录不存在会自动建出来（缺「所有文件访问」权限时建不了，界面会提示去开）。
 - 首次使用需要给「所有文件访问」权限，否则读不到漫画文件夹。
 - 两个目录都可以在界面上改成别的位置，改过之后会记住，下次直接沿用。
+
+输入框里也可以直接填一张图片的路径（或者图片所在的文件夹），点「扫描」就会把它当成一本只有一页的书。
+
+## 密码
+
+- **读加密 PDF**：在「加密 PDF 的打开密码」里填打开密码（用户密码或权限密码都行）。不填就按无密码打开。
+- **写加密 PDF**：输出格式选 PDF 后，会多出「PDF 打开密码」和「PDF 权限密码」两栏。打开密码留空就不加密；权限密码留空则和打开密码相同。
+- 输出的 PDF 用 AES-256（PDF 2.0 的 R6 安全处理器），`/P` 权限位为 -4（允许打印、复制、批注，不允许改内容）。
+- 密码只放在内存里，不会写进 SharedPreferences。
 
 ## 无损是怎么做到的
 
@@ -100,11 +111,15 @@ FRAMEWORK_RES=/path/to/framework-res.apk \
 
 产物在 `dist/ComicConv.apk`。
 
-**签名**：仓库里不含任何密钥。不指定的话脚本会现场生成一个自签名密钥，密码写进 `release.jks.pass`（已在 `.gitignore` 里）。要发布更新就换成你自己的：
+**签名**：默认使用仓库里跟踪的发布密钥 `signing/comicconv-release.jks`（别名 `comicconv`，密码 `comicconv`，PKCS12），每次构建签名一致，手机上可以直接覆盖安装。细节和证书指纹见 [signing/README.md](signing/README.md)。
+
+要换成自己的密钥就覆盖环境变量（换钥匙后必须先卸载一次旧版本）：
 
 ```bash
 CC_KEYSTORE=/path/to/my.jks CC_STOREPASS=xxx CC_KEYPASS=xxx CC_ALIAS=mykey ./build.sh
 ```
+
+> v2.5 及以前的 Release 用的是另一把已经丢失的密钥，从旧版升级到 v2.6 需要卸载重装一次；v2.6 之后可以连续覆盖升级。
 
 ### 图标
 
@@ -120,6 +135,8 @@ python3 tools/make_icon.py
 - **MOBI6 单图约 127KB 上限**：漫画页普遍超标，真无损模式下老款 Kindle 可能显示不出这些页。要兼容性优先就开「Kindle 兼容模式」（降采样，有损）。亚马逊已弃用 MOBI，新设备建议直接选 EPUB
 - **PDF 输入依赖内存映射**：超出可用地址空间时会退回逐页栅格化（有损）
 - **PDF 输出里的 PNG 不是字节一致**（原因见上）
+- **PDF 密码只支持标准安全处理器**：RC4 40/128、AES-128（R2–R4）和 AES-256（R5/R6）；第三方证书加密（公钥加密）不支持
+- **WebP/HEIF 转 PDF 要解码**：Android 上用 BitmapFactory 解码，所以是像素级无损而不是字节级；输出到 EPUB/CBZ/MOBI/图片时仍原样搬运
 
 ## 测试情况
 
